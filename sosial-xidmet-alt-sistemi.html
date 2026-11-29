@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sosial Xidmət Alt Sistemi</title>
+<style>
+:root{--ink:#17313e;--sea:#2f6f73;--fog:#f1f4f5;--card:#fff;--line:#d3dce0;--bad:#b4412f;--ok:#2e7d5b;--mut:#5d7480;
+--font:"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+@media(prefers-color-scheme:dark){:root{--ink:#e6eef1;--sea:#6fb7bb;--fog:#0f1b21;--card:#16262e;--line:#2c414b;--bad:#e27a68;--ok:#5cc596;--mut:#93a9b3}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 var(--font);background:var(--fog);color:var(--ink)}
+a{color:var(--sea)}
+header.top{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 20px;background:#17313e;color:#f1f4f5}
+header.top b{font-size:16px;margin-right:auto}
+header.top button{background:transparent;color:inherit;border-color:#ffffff55}
+main{max-width:980px;margin:0 auto;padding:24px 16px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:16px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:0 0 10px}
+.mut{color:var(--mut);font-size:13px}
+button{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--sea);border-color:var(--sea);color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--sea);outline-offset:1px}
+input,select,textarea{font:inherit;width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+label{display:block;margin:10px 0 4px;font-weight:600;font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi{font-size:30px;font-weight:700}
+.bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+.pill.high{border-color:var(--bad);color:var(--bad)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+tr.link{cursor:pointer}tr.link:hover{background:var(--fog)}
+.policy{height:190px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:12px;background:var(--fog)}
+.err{color:var(--bad)}.note{border-left:4px solid var(--sea);padding:6px 12px;background:var(--fog);margin:10px 0}
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.roles button{padding:18px;text-align:left}
+#printhead,#printfoot{display:none}
+#audit{font:12px/1.4 ui-monospace,Consolas,monospace;max-height:180px;overflow:auto}
+@media print{
+ header.top,.noprint,#audit{display:none!important}
+ body{background:#fff;color:#000}.card{border:0;padding:0;color:#000}
+ #printhead{display:block;border-bottom:1px solid #000;margin-bottom:12px;padding-bottom:6px;color:#000}
+ #printfoot{display:block;border-top:1px solid #000;margin-top:16px;padding-top:6px;font-size:12px}
+}
+</style>
+</head>
+<body>
+<header class="top noprint" id="topbar"></header>
+<div id="printhead"></div>
+<main id="app"></main>
+<script>
+"use strict";
+/* ===== 1. ROLE_CONFIG: tək mənbə (single source of truth) ===== */
+const POLICY_VERSION = "2026-11";
+const ROLE_CONFIG = {
+  social_worker:{label:"Sosial işçi", slug:"social-worker", list:"cases",        listLabel:"İşlər",            domain:"social"},
+  psychologist: {label:"Psixoloq",    slug:"psychologist",  list:"assessments",  listLabel:"Qiymətləndirmələr",domain:"psychological"},
+  analyst:      {label:"Analitik",    slug:"analyst",       list:"reports",      listLabel:"Hesabatlar",       domain:"analytical"},
+  educator:     {label:"Pedaqoq",     slug:"educator",      list:"observations", listLabel:"Müşahidələr",      domain:"pedagogical"},
+  other:        {label:"Digər",       slug:"other",         list:"records",      listLabel:"Qeydlər",          domain:"other_custom"}
+};
+/* role_data_policies */
+const ROLE_POLICIES = {
+  social_worker:{can_view:true,can_edit:true, can_print:true,mask_pii:false},
+  psychologist: {can_view:true,can_edit:true, can_print:true,mask_pii:false},
+  analyst:      {can_view:true,can_edit:false,can_print:true,mask_pii:true},
+  educator:     {can_view:true,can_edit:true, can_print:true,mask_pii:false},
+  other:        {can_view:true,can_edit:true, can_print:true,mask_pii:false}
+};
+const STAGES = {
+  intake_registration:"İlkin qəbul və qeydiyyat", initial_assessment:"İlkin qiymətləndirmə",
+  field_visit:"Sahə / ev ziyarəti", service_plan:"Fərdi iş planı",
+  intervention_referral:"Müdaxilə və yönləndirmə", monitoring_review:"Aralıq monitorinq", case_closure:"İşin bağlanması"
+};
+const STATUSES = {planned:"Planlaşdırılıb", active:"İcradadır", done:"Tamamlandı", postponed:"Təxirə salındı"};
+const PII = ["fullName","phone","address","notes","psychSummary"];
+const FIELDS = [
+  ["stage","Mərhələ","stage"],["status","Status","status"],["risk","Risk","risk"],
+  ["notes","Qeyd","text"],["psychSummary","Paylaşılan xülasə (qapalı seans mətni deyil)","text"]
+];
+
+/* ===== 2. Mock verilənlər bazası (real layihədə: SQL cədvəllər) ===== */
+const DB = {
+  users:[
+   {id:1,username:"aysel",password:"demo123",external_identity_id:"SIMA-1001",full_name:"Aysel Quliyeva",is_active:true,roles:["social_worker","educator"]},
+   {id:2,username:"rauf",password:"demo123",external_identity_id:"SIMA-1002",full_name:"Rauf Əliyev",is_active:true,roles:["psychologist"]},
+   {id:3,username:"leyla",password:"demo123",external_identity_id:"MYGOV-1003",full_name:"Leyla Həsənova",is_active:true,roles:["analyst","other"],custom_role_name:"Koordinator"},
+   {id:4,username:"kamran",password:"demo123",external_identity_id:"SIMA-1004",full_name:"Kamran Nəsirov",is_active:false,roles:["social_worker"]}
+  ],
+  privacy_consents:[], audit_logs:[],
+  service_records:[
+   {id:1,domain_key:"social",subject_code:"S-001",updated_at:"2026-11-20",payload:{fullName:"Nigar M.",phone:"+994 50 000 00 01",address:"Bakı, Nəsimi r.",stage:"initial_assessment",status:"active",risk:"high",notes:"Ailə gəlirsizdir, təcili ev ziyarəti lazımdır.",psychSummary:"Psixoloq: dəstək seansları tövsiyə olunur."}},
+   {id:2,domain_key:"social",subject_code:"S-002",updated_at:"2026-11-22",payload:{fullName:"Elçin R.",phone:"+994 55 000 00 02",address:"Sumqayıt",stage:"service_plan",status:"planned",risk:"normal",notes:"İş planı hazırlanır.",psychSummary:""}},
+   {id:3,domain_key:"psychological",subject_code:"P-001",updated_at:"2026-11-18",payload:{fullName:"Nigar M.",phone:"",address:"",stage:"monitoring_review",status:"active",risk:"normal",notes:"Seans 3: narahatlıq azalıb (qapalı protokol).",psychSummary:"Davam edən dəstək məqsədəuyğundur."}},
+   {id:4,domain_key:"pedagogical",subject_code:"E-001",updated_at:"2026-11-15",payload:{fullName:"Orxan T.",phone:"",address:"",stage:"intervention_referral",status:"active",risk:"normal",notes:"Riyaziyyatda əlavə izah tələb olunur.",psychSummary:""}},
+   {id:5,domain_key:"other_custom",subject_code:"O-001",updated_at:"2026-11-10",payload:{fullName:"Hüquqi sorğu",phone:"",address:"",stage:"intake_registration",status:"planned",risk:"normal",notes:"Qəyyumluq sənədləri yoxlanılır.",psychSummary:""}}
+  ]
+};
+
+/* ===== 3. identityService adapteri (lokal / MyGov / SİMA / İdentifikasiya) ===== */
+const identityService = {
+  byExternal(id){const u=DB.users.find(x=>x.external_identity_id===id);return u?{userId:u.id}:null;},
+  providers:{
+    local:{async authenticate({username,password}){
+      const u=DB.users.find(x=>x.username===username&&x.password===password);return u?{userId:u.id}:null;}},
+    // Real layihədə: OIDC/SAML/OAuth2 callback -> sub / pinfl / identity_id -> external_identity_id ilə uyğunlaşdırma
+    mygov:{async authenticate(){return identityService.byExternal("MYGOV-1003");}},
+    sima:{async authenticate(){return identityService.byExternal("SIMA-1001");}},
+    id_gov:{async authenticate(){return identityService.byExternal("SIMA-1002");}}
+  },
+  async login(provider,creds){
+    const p=this.providers[provider]; if(!p) throw new Error("Naməlum provayder.");
+    const r=await p.authenticate(creds||{});
+    const u=r&&DB.users.find(x=>x.id===r.userId);
+    if(!u) throw new Error("Qeydiyyatsız şəxs və ya yanlış məlumat.");
+    if(!u.is_active) throw new Error("Hesab deaktiv edilib.");
+    return {user:u,method:provider};
+  }
+};
+
+/* ===== 4. Sessiya, audit, backend guard ===== */
+let SESSION=null;
+const ui={editing:false,draft:null,audit:false};
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+function audit(action,resource_type="-",resource_id=null,meta={}){
+  DB.audit_logs.push({id:DB.audit_logs.length+1,user_id:SESSION?.user_id??null,active_role_code:SESSION?.active_role??null,
+    action,resource_type,resource_id,metadata_json:meta,created_at:new Date().toISOString()});
+}
+function maskRecord(r){ /* serializer: analitik üçün fərdi sahələri təmizləyir */
+  const p={...r.payload}; PII.forEach(k=>delete p[k]);
+  return {id:r.id,subject_code:r.subject_code,domain_key:r.domain_key,payload:p};
+}
+/* Hər sorğu: sessiya -> privacy_verified -> aktiv rol -> domen -> sahə filtri */
+async function api(method,path,body){
+  await delay(120);
+  if(!SESSION||Date.now()>SESSION.expires_at) return {status:401};
+  if(!SESSION.privacy_verified||!SESSION.active_role) return {status:403};
+  const role=SESSION.active_role, cfg=ROLE_CONFIG[role], pol=ROLE_POLICIES[role];
+  const deny=()=>{audit("ACCESS_DENIED","api",null,{method,path});return {status:403};};
+  if(!pol.can_view) return deny();
+  if(role==="analyst"){
+    if(path!=="/aggregate") return deny();
+    const rows=DB.service_records.map(maskRecord);
+    const count=f=>rows.reduce((a,r)=>{const v=f(r);a[v]=(a[v]||0)+1;return a;},{});
+    audit("VIEW","aggregate");
+    return {status:200,data:{total:rows.length,high:rows.filter(r=>r.payload.risk==="high").length,reports:{
+      r1:{title:"Mərhələ üzrə bölgü",data:Object.entries(count(r=>r.payload.stage)).map(([k,v])=>[STAGES[k]||k,v])},
+      r2:{title:"Risk üzrə bölgü",data:Object.entries(count(r=>r.payload.risk)).map(([k,v])=>[k==="high"?"Yüksək":"Normal",v])},
+      r3:{title:"Sahə (domen) üzrə yük",data:Object.entries(count(r=>r.domain_key))}}}};
+  }
+  if(method==="GET"&&path==="/records"){audit("VIEW","service_records",null,{list:true});return {status:200,data:DB.service_records.filter(r=>r.domain_key===cfg.domain)};}
+  const m=path.match(/^\/records\/(\d+)$/);
+  if(m){
+    const rec=DB.service_records.find(r=>r.id==m[1]);
+    if(!rec) return {status:404};
+    if(rec.domain_key!==cfg.domain) return deny();
+    if(method==="GET"){audit("VIEW","service_records",rec.id);return {status:200,data:rec};}
+    if(method==="PATCH"){
+      if(!pol.can_edit) return deny();
+      if(!STAGES[body.stage]||!STATUSES[body.status]) return {status:422,error:"Mərhələ və ya status yanlışdır."};
+      const changed=Object.keys(body).filter(k=>body[k]!==rec.payload[k]);
+      Object.assign(rec.payload,body); rec.updated_at=new Date().toISOString().slice(0,10);
+      audit("EDIT","service_records",rec.id,{changed});return {status:200,data:rec};
+    }
+  }
+  return {status:404};
+}
+
+/* ===== 5. Köməkçilər və PageShell (Redaktə + Çap hər səhifədə) ===== */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const go=h=>{location.hash=h;};
+const errText=s=>({401:"Sessiya bitib. Yenidən daxil olun.",403:"Bu məlumata çıxış icazəniz yoxdur (403).",404:"Qeyd tapılmadı (404).",500:"Server xətası (500). Bir az sonra yenidən cəhd edin."}[s]||"Xəta baş verdi.");
+
+function PageShell({title,sub="",body,canEdit=false,reason="",editable=false}){
+  const pol=ROLE_POLICIES[SESSION.active_role];
+  const on=canEdit&&editable;
+  const edit=ui.editing
+    ? `<button class="pri" id="save">Yadda saxla</button><button id="cancel">Ləğv et</button>`
+    : `<button id="edit" ${on?"":"disabled"}>Redaktə et</button>`;
+  const hint=!ui.editing&&!on?`<div class="mut noprint">${esc(editable?reason:"Redaktə üçün siyahıdan qeydi açın.")}</div>`:"";
+  $("#app").innerHTML=`<div class="bar noprint"><div><h1>${esc(title)}</h1><div class="mut">${esc(sub)}</div></div>
+   <div class="row" role="toolbar" aria-label="Səhifə əməliyyatları">${edit}<button id="print" ${pol.can_print?"":"disabled"}>Çap et</button></div></div>
+   ${hint}${body}
+   <div id="printfoot">Məxfi məlumat. Peşə sirri qorunur, icazəsiz yayılması qadağandır. Siyasət v${POLICY_VERSION}</div>`;
+  $("#print").addEventListener("click",PrintControls);
+}
+function PrintControls(){
+  const u=DB.users.find(x=>x.id===SESSION.user_id);
+  $("#printhead").innerHTML=`<b>Sosial Xidmət Alt Sistemi</b><br>Rol: ${esc(ROLE_CONFIG[SESSION.active_role].label)} · İstifadəçi kodu: U-${u.id} · ${esc(new Date().toLocaleString("az"))}<br>Yalnız xidməti istifadə üçün (məxfi)`;
+  audit("PRINT","page",location.hash);
+  window.print();
+}
+const loading=()=>{$("#app").innerHTML=`<div class="card" aria-busy="true">Yüklənir…</div>`;};
+const fail=s=>{ if(s===401){SESSION=null;go("#/login");return;}
+  $("#app").innerHTML=`<div class="card"><h2 class="err">${esc(errText(s))}</h2><button onclick="history.back()">Geri</button></div>`;};
+
+/* ===== 6. Səhifələr ===== */
+function topbar(){
+  const t=$("#topbar");
+  if(!SESSION){t.innerHTML=`<b>Sosial Xidmət Alt Sistemi</b>`;return;}
+  const u=DB.users.find(x=>x.id===SESSION.user_id), r=SESSION.active_role;
+  t.innerHTML=`<b>Sosial Xidmət Alt Sistemi</b><span>${esc(u.full_name)}${r?` · ${esc(ROLE_CONFIG[r].label)}`:""}</span>
+   ${r?`<button onclick="home()">Panel</button><button onclick="ROLE_SWITCH()">Rolu dəyiş</button><button onclick="ui.audit=!ui.audit;route()">Audit</button>`:""}
+   <button onclick="LOGOUT()">Çıxış</button>`;
+}
+const home=()=>go(`#/workspace/${ROLE_CONFIG[SESSION.active_role].slug}/dashboard`);
+function leaveOk(){ if(ui.editing&&!confirm("Yadda saxlanmamış dəyişikliklər var. Çıxmaq istəyirsiniz?"))return false; ui.editing=false;ui.draft=null;return true; }
+function ROLE_SWITCH(){ if(!leaveOk())return; audit("ROLE_SELECT","session",null,{from:SESSION.active_role}); SESSION.active_role=null; go("#/role-select"); }
+function LOGOUT(){ if(!leaveOk())return; SESSION=null; go("#/login"); }
+
+function pgLogin(msg=""){
+  $("#app").innerHTML=`<div class="card" style="max-width:440px;margin:30px auto"><h1>Daxil ol</h1>
+  <p class="mut">Demo: aysel / rauf / leyla, parol: demo123</p>
+  <label for="u">İstifadəçi adı və ya e-poçt</label><input id="u" autocomplete="username">
+  <label for="p">Parol</label><input id="p" type="password" autocomplete="current-password">
+  <p class="err" id="msg" role="alert">${esc(msg)}</p>
+  <button class="pri" id="loginBtn" style="width:100%">Daxil ol</button>
+  <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+  <div class="row"><button data-p="mygov">MyGov</button><button data-p="sima">SİMA</button><button data-p="id_gov">İdentifikasiya</button></div></div>`;
+  const run=async(p,c)=>{ try{ const {user,method}=await identityService.login(p,c);
+      SESSION={user_id:user.id,active_role:null,privacy_verified:false,expires_at:Date.now()+30*60000,method};
+      audit("LOGIN","session",null,{auth_method:method}); go("#/privacy-consent");
+    }catch(e){ $("#msg").textContent=e.message; } };
+  $("#loginBtn").onclick=()=>run("local",{username:$("#u").value.trim(),password:$("#p").value});
+  document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>run(b.dataset.p));
+}
+function pgPrivacy(){
+  $("#app").innerHTML=`<div class="card" style="max-width:640px;margin:auto"><h1>Məxfilik siyasəti və etik öhdəlik</h1>
+  <p class="mut">Versiya ${POLICY_VERSION}. Mətni sona qədər sürüşdürün.</p>
+  <div class="policy" id="pol" tabindex="0"><p>Sistemdəki şəxsi məlumatlar yalnız xidməti vəzifə çərçivəsində istifadə olunur.</p>
+  <p>Peşə sirri qorunur: məlumatlar üçüncü şəxslərə verilmir və paylaşılmır.</p>
+  <p>Bütün əməliyyatlar (giriş, baxış, redaktə, çap) audit jurnalında qeyd olunur.</p>
+  <p>Hər rol yalnız öz səlahiyyət sahəsinə aid məlumatı görür. Digər rolun məlumatına çıxış cəhdi qeydə alınır.</p>
+  <p>Şəxsi məlumatların emalı qüvvədə olan qanunvericiliyə uyğun aparılır. Siyasət yeniləndikdə təkrar təsdiq tələb olunur.</p>
+  <p>Bu öhdəliyin pozulması intizam və hüquqi məsuliyyətə səbəb ola bilər.</p><p>— Mətnin sonu —</p></div>
+  <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="ok" disabled style="width:auto"> Oxudum və razıyam</label>
+  <div class="row" style="margin-top:12px"><button class="pri" id="acc" disabled>Davam et</button><button id="rej">İmtina et</button></div></div>`;
+  const pol=$("#pol");
+  pol.onscroll=()=>{ if(pol.scrollTop+pol.clientHeight>=pol.scrollHeight-4) $("#ok").disabled=false; };
+  $("#ok").onchange=e=>$("#acc").disabled=!e.target.checked;
+  $("#acc").onclick=()=>{
+    DB.privacy_consents.push({id:DB.privacy_consents.length+1,user_id:SESSION.user_id,policy_version:POLICY_VERSION,accepted_at:new Date().toISOString(),ip_address:"127.0.0.1",user_agent:navigator.userAgent});
+    SESSION.privacy_verified=true; audit("PRIVACY_ACCEPT","privacy_consents",null,{policy_version:POLICY_VERSION,auth_method:SESSION.method});
+    const u=DB.users.find(x=>x.id===SESSION.user_id);
+    if(u.roles.length===1){SESSION.active_role=u.roles[0];audit("ROLE_SELECT","session",null,{role:u.roles[0]});home();}
+    else go("#/role-select");
+  };
+  $("#rej").onclick=()=>{SESSION=null;go("#/login");};
+}
+function pgRole(){
+  const u=DB.users.find(x=>x.id===SESSION.user_id);
+  $("#app").innerHTML=`<div class="card"><h1>Rol seçin</h1><p class="mut">Sessiyada yalnız bir aktiv rol işləyir.</p>
+  <div class="roles">${u.roles.map(r=>`<button data-r="${r}"><b>${esc(r==="other"&&u.custom_role_name?u.custom_role_name:ROLE_CONFIG[r].label)}</b><br><span class="mut">${esc(ROLE_CONFIG[r].listLabel)}</span></button>`).join("")}</div></div>`;
+  document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{
+    if(!u.roles.includes(b.dataset.r)) return; /* RBAC yoxlaması */
+    SESSION.active_role=b.dataset.r; audit("ROLE_SELECT","session",null,{role:b.dataset.r}); home();
+  });
+}
+async function pgDashboard(){
+  loading(); const role=SESSION.active_role,cfg=ROLE_CONFIG[role];
+  if(role==="analyst"){
+    const r=await api("GET","/aggregate"); if(r.status!==200) return fail(r.status);
+    return PageShell({title:"Analitik panel",sub:"Anonim aqreqat göstəricilər",body:`<div class="grid">
+     <div class="card"><div class="kpi">${r.data.total}</div>Ümumi qeyd</div>
+     <div class="card"><div class="kpi">${r.data.high}</div>Yüksək risk</div></div>
+     <p class="noprint"><a href="#/workspace/analyst/reports">Hesabatlara keç</a></p>`});
+  }
+  const r=await api("GET","/records"); if(r.status!==200) return fail(r.status);
+  const high=r.data.filter(x=>x.payload.risk==="high").length, act=r.data.filter(x=>x.payload.status==="active").length;
+  PageShell({title:`${cfg.label} paneli`,sub:"Aktiv işlər və göstəricilər",body:`<div class="grid">
+   <div class="card"><div class="kpi">${r.data.length}</div>Cəmi qeyd</div>
+   <div class="card"><div class="kpi">${act}</div>İcradadır</div>
+   <div class="card"><div class="kpi ${high?"err":""}">${high}</div>Təcili / yüksək risk</div></div>
+   <p class="noprint"><a href="#/workspace/${cfg.slug}/${cfg.list}">${esc(cfg.listLabel)} siyahısına keç</a></p>`});
+}
+async function pgList(){
+  loading(); const role=SESSION.active_role,cfg=ROLE_CONFIG[role];
+  if(role==="analyst"){
+    const r=await api("GET","/aggregate"); if(r.status!==200) return fail(r.status);
+    return PageShell({title:cfg.listLabel,sub:"Hesabat şablonları",body:`<div class="card"><table><tbody>${Object.entries(r.data.reports).map(([id,x])=>
+      `<tr class="link" onclick="go('#/workspace/analyst/reports/${id}')"><td>${esc(x.title)}</td></tr>`).join("")}</tbody></table></div>`});
+  }
+  const r=await api("GET","/records"); if(r.status!==200) return fail(r.status);
+  PageShell({title:cfg.listLabel,sub:"Yalnız sizin rola aid qeydlər",body:r.data.length?`<div class="card"><table><thead><tr><th>Kod</th><th>Mərhələ</th><th>Status</th><th>Risk</th></tr></thead><tbody>${r.data.map(x=>
+    `<tr class="link" onclick="go('#/workspace/${cfg.slug}/${cfg.list}/${x.id}')"><td>${esc(x.subject_code)}</td><td>${esc(STAGES[x.payload.stage])}</td><td>${esc(STATUSES[x.payload.status])}</td><td><span class="pill ${x.payload.risk==="high"?"high":""}">${x.payload.risk==="high"?"Yüksək":"Normal"}</span></td></tr>`).join("")}</tbody></table></div>`
+    :`<div class="card">Hələ qeyd yoxdur.</div>`});
+}
+async function pgDetail(id){
+  loading(); const role=SESSION.active_role,pol=ROLE_POLICIES[role];
+  if(role==="analyst"){
+    const r=await api("GET","/aggregate"); if(r.status!==200) return fail(r.status);
+    const rep=r.data.reports[id]; if(!rep) return fail(404);
+    return PageShell({title:rep.title,sub:"Aqreqat görünüş, fərdi məlumat yoxdur",canEdit:false,reason:"Analitik görünüş aqreqat rejimdədir.",editable:true,
+      body:`<div class="card"><table><tbody>${rep.data.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")}</tbody></table></div>`});
+  }
+  const r=await api("GET","/records/"+id); if(r.status!==200) return fail(r.status);
+  const rec=r.data, p=ui.editing?(ui.draft||(ui.draft={...rec.payload})):rec.payload;
+  const field=([k,l,t])=>{
+    const v=p[k]??"";
+    if(!ui.editing) return `<div><label>${l}</label><div>${t==="stage"?esc(STAGES[v]):t==="status"?esc(STATUSES[v]):t==="risk"?(v==="high"?"Yüksək / Təcili":"Normal"):esc(v)||"—"}</div></div>`;
+    const opts=o=>Object.entries(o).map(([a,b])=>`<option value="${a}" ${a===v?"selected":""}>${esc(b)}</option>`).join("");
+    const inp=t==="stage"?`<select data-f="${k}">${opts(STAGES)}</select>`:t==="status"?`<select data-f="${k}">${opts(STATUSES)}</select>`
+      :t==="risk"?`<select data-f="${k}">${opts({normal:"Normal",high:"Yüksək / Təcili"})}</select>`:`<textarea data-f="${k}" rows="3">${esc(v)}</textarea>`;
+    return `<div><label>${l}</label>${inp}</div>`;
+  };
+  PageShell({title:`Qeyd ${rec.subject_code}`,sub:`Yenilənib: ${rec.updated_at}`,canEdit:pol.can_edit,reason:pol.can_edit?"":"Bu rol üzrə yalnız baxış/çap hüququ var.",editable:true,
+    body:`<div class="card"><div class="row"><b>${esc(p.fullName||"")}</b><span class="mut">${esc(p.phone||"")} ${esc(p.address||"")}</span></div>
+      ${role==="social_worker"?`<div class="note">Psixoloqun qapalı seans mətni göstərilmir; yalnız paylaşılan xülasə.</div>`:""}
+      <div class="grid">${FIELDS.map(field).join("")}</div></div>`});
+  $("#edit")?.addEventListener("click",()=>{ui.editing=true;ui.draft=null;pgDetail(id);});
+  $("#cancel")?.addEventListener("click",()=>{ui.editing=false;ui.draft=null;pgDetail(id);});
+  $("#save")?.addEventListener("click",async()=>{
+    document.querySelectorAll("[data-f]").forEach(e=>ui.draft[e.dataset.f]=e.value);
+    const s=await api("PATCH","/records/"+id,ui.draft);
+    if(s.status!==200){ alert(s.error||errText(s.status)); return; }
+    ui.editing=false;ui.draft=null;pgDetail(id);
+  });
+}
+
+/* ===== 7. Marşrutlaşdırma (hash əsaslı, GitHub Pages üçün) ===== */
+window.addEventListener("beforeunload",e=>{if(ui.editing){e.preventDefault();e.returnValue="";}});
+let lastHash="";
+async function route(){
+  const h=location.hash||"#/login";
+  if(h!==lastHash&&ui.editing){ if(!confirm("Yadda saxlanmamış dəyişikliklər var. Çıxmaq istəyirsiniz?")){location.hash=lastHash;return;} ui.editing=false;ui.draft=null; }
+  lastHash=h; topbar();
+  if(!SESSION||Date.now()>SESSION.expires_at){SESSION=null; if(h!=="#/login"){location.hash="#/login";return;} return pgLogin();}
+  if(h==="#/login") return pgLogin();
+  if(h==="#/privacy-consent") return pgPrivacy();
+  if(!SESSION.privacy_verified){location.hash="#/privacy-consent";return;} /* razılıqsız giriş yoxdur */
+  if(h==="#/role-select") return pgRole();
+  if(!SESSION.active_role){location.hash="#/role-select";return;}
+  const m=h.match(/^#\/workspace\/([\w-]+)\/([\w-]+)(?:\/(\w+))?$/);
+  if(!m) return fail(404);
+  const cfg=ROLE_CONFIG[SESSION.active_role];
+  if(m[1]!==cfg.slug){audit("ACCESS_DENIED","route",null,{path:h});return fail(403);}
+  if(m[2]==="dashboard") await pgDashboard();
+  else if(m[2]===cfg.list) await (m[3]?pgDetail(m[3]):pgList());
+  else return fail(404);
+  if(ui.audit&&SESSION) $("#app").insertAdjacentHTML("beforeend",
+    `<div class="card" id="audit"><b>Audit jurnalı</b><br>${DB.audit_logs.slice(-15).reverse().map(a=>`${esc(a.created_at.slice(11,19))} ${esc(a.action)} ${esc(a.active_role_code||"")} ${esc(a.resource_type)}${a.resource_id?"#"+esc(a.resource_id):""}`).join("<br>")}</div>`);
+}
+window.addEventListener("hashchange",route);
+route();
+</script>
+</body>
+</html>
